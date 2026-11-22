@@ -6,7 +6,7 @@
   "source_type": "secondary_fallback",
   "source_url": "https://stockanalysis.com/quote/tpe/0050/holdings/",
   "source_date": "2026-11-20",
-  "checked_at": "2026-11-21T15:59:34+08:00",
+  "checked_at": "2026-11-22T15:59:23+08:00",
   "count": 20,
   "items": [
     {
@@ -118,22 +118,22 @@
       "name_en": "TS Financial Holding Co., Ltd."
     },
     {
-      "code": "3017",
-      "name": "奇鋐",
-      "shares": 8574492,
-      "weight": 0.87,
-      "trade_date": "2026-11-20",
-      "rank": 13,
-      "name_en": "Asia Vital Components Co., Ltd."
-    },
-    {
       "code": "3037",
       "name": "欣興",
       "shares": 35349408,
       "weight": 0.87,
       "trade_date": "2026-11-20",
-      "rank": 14,
+      "rank": 13,
       "name_en": "Unimicron Technology Corp."
+    },
+    {
+      "code": "3017",
+      "name": "奇鋐",
+      "shares": 8574492,
+      "weight": 0.87,
+      "trade_date": "2026-11-20",
+      "rank": 14,
+      "name_en": "Asia Vital Components Co., Ltd."
     },
     {
       "code": "2885",
@@ -191,7 +191,7 @@
     }
   ],
   "source_warnings": [
-    "元大舊 API 未回傳 JSON（HTTP 200，Content-Type=text/html; charset=utf-8，最終網址=https://www.yuantaetfs.com/maintenance）。",
+    "元大舊 API 未回傳 JSON（HTTP 200，Content-Type=text/html; charset=utf-8，最終網址=https://www.yuantaetfs.com/api/StkWeights?date=&fundid=1066）。",
     "元大投信官方持股頁 僅解析到 0 檔股票，至少需要20檔。"
   ],
   "disclaimer": "本清單為0050基金實際股票持倉權重前20名，不等同臺灣50指數成分股排名。優先使用元大投信官方來源；官方來源無法讀取時才使用備援來源，頁面會標示來源。若來源日期超過7天、股票不足20檔或日期異常，將保留上一版，不以推測值替代。"
