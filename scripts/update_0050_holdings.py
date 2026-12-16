@@ -11,6 +11,8 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from playwright.sync_api import sync_playwright
+from bs4 import BeautifulSoup
+import requests
 
 OUT = Path("data/0050_holdings.json")
 HISTORY = Path("data/0050_constituent_history.json")
@@ -79,10 +81,51 @@ def main():
         browser.close()
 
     all_rows, source_date = extract_holdings(text)
+    source_name = "元大投信官方持股比重頁面（完整清單展開）"
+    source_url = YUANTA_PAGE
+    source_type = "official"
+
+    # Yuanta currently exposes a five-stock preview to some automated clients.
+    # In that case, use MoneyDJ's dated full holdings page as a clearly-labelled
+    # secondary source for the 50-stock membership comparison, never as official.
+    if not 45 <= len(all_rows) <= 55:
+        backup_url = "https://www.moneydj.com/etf/x/basic/basic0007b.xdjhtm?etfid=0050.tw"
+        response = requests.get(backup_url, headers={"User-Agent":"Mozilla/5.0"}, timeout=30)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        page_text = soup.get_text(" ", strip=True)
+        dm = re.search(r"資料日期\s*[:：]?\s*(20\d{4}/\d{1,2}/\d{1,2}|20\d{2}/\d{1,2}/\d{1,2})", page_text)
+        if not dm:
+            raise RuntimeError("元大官方頁面未提供完整名單，且MoneyDJ備援頁面沒有資料日期；保留上一版。")
+        source_date = dt.datetime.strptime(dm.group(1), "%Y/%m/%d").date().isoformat()
+        backup_rows = []
+        for tr in soup.find_all("tr"):
+            cells = [re.sub(r"\s+", " ", c.get_text(" ", strip=True)).strip() for c in tr.find_all(["td","th"])]
+            joined = " ".join(cells)
+            m = re.search(r"(.+?)\((\d{4,6})\.TW\).*?(\d+\.\d+)\s*%?.*?([\d,]{4,})", joined)
+            if not m:
+                # Alternate table cell layout: stock label, weight, shares.
+                code_m = re.search(r"\((\d{4,6})\.TW\)", joined)
+                weight_m = re.search(r"(?<![\d.])(\d+\.\d+)\s*%?", joined)
+                numbers = [x.replace(",","") for x in cells if re.fullmatch(r"[\d,]{5,}", x.replace(" ",""))]
+                if not (code_m and weight_m and numbers):
+                    continue
+                name_m = re.search(r"([^|]+?)\(\d{4,6}\.TW\)", joined)
+                name = name_m.group(1).strip() if name_m else ""
+                code, weight, shares = code_m.group(1), float(weight_m.group(1)), int(numbers[-1])
+            else:
+                name, code, weight, shares = m.group(1).strip(), m.group(2), float(m.group(3)), int(m.group(4).replace(",",""))
+            if name and 0 < weight < 100:
+                backup_rows.append({"code":code,"name":name,"shares":shares,"weight":weight,"trade_date":source_date})
+        unique = {x["code"]:x for x in backup_rows}
+        all_rows = sorted(unique.values(), key=lambda x:x["weight"], reverse=True)
+        source_name = "MoneyDJ 0050 全部持股（次級備援來源）"
+        source_url = backup_url
+        source_type = "secondary_fallback"
     if not 45 <= len(all_rows) <= 55:
         raise RuntimeError(
-            f"元大官方完整股票清單解析到 {len(all_rows)} 檔；預期約50檔。"
-            "為避免把僅展開前五檔或錯誤頁面當成換股資料，本次停止寫入。"
+            f"完整持股來源僅解析到 {len(all_rows)} 檔；預期約50檔。"
+            "為避免錯誤換股通知，本次停止寫入並保留上一版。"
         )
     trade_day = dt.date.fromisoformat(source_date)
     today = dt.datetime.now(TZ).date()
@@ -127,9 +170,9 @@ def main():
         "fund_code": "0050",
         "fund_name": "元大台灣50",
         "ranking_basis": "依元大投信官方基金股票部位持股權重排序；items為前20大，all_items為完整股票持倉名單；不含期貨、現金及其他非股票資產。",
-        "source_name": "元大投信官方持股比重頁面（完整清單展開）",
-        "source_type": "official",
-        "source_url": YUANTA_PAGE,
+        "source_name": source_name,
+        "source_type": source_type,
+        "source_url": source_url,
         "source_date": source_date,
         "checked_at": now,
         "count": len(top20),
