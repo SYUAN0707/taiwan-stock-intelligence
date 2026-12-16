@@ -251,20 +251,20 @@ def institutional():
             for row in raw_rows:
                 if not isinstance(row, list) or len(row) < 24:
                     continue
-                # TPEx dailyTrade returns 25 columns:
-                # date, code, name, foreign buy/sell/net, foreign dealer buy/sell/net,
-                # foreign total buy/sell/net, trust buy/sell/net,
-                # dealer proprietary buy/sell/net, dealer hedge buy/sell/net,
-                # dealer total buy/sell/net, three-institution net.
-                code = str(row[1]).strip()
+                # TPEx dailyTrade table returns 24 columns (no date column):
+                # code/name, then foreign, foreign dealer, foreign total,
+                # trust, dealer proprietary, dealer hedge, dealer total,
+                # and three-institution total; each group is buy/sell/net.
+                # Use positions, because the source repeats identical labels.
+                code = str(row[0]).strip()
                 if code not in otc_codes:
                     continue
-                foreign = integer(row[5])       # Foreign, excluding foreign dealers: net
-                trust = integer(row[14])        # Securities investment trust: net
-                dealer_self = integer(row[17]) # Dealer proprietary: net
-                dealer_hedge = integer(row[20]) # Dealer hedging: net
-                dealer = integer(row[23])      # Dealer total: net
-                total = integer(row[24])       # Three-institution total
+                foreign = integer(row[4])       # Foreign, excluding foreign dealers: net
+                trust = integer(row[13])        # Securities investment trust: net
+                dealer_self = integer(row[16]) # Dealer proprietary: net
+                dealer_hedge = integer(row[19]) # Dealer hedging: net
+                dealer = integer(row[22])      # Dealer total: net
+                total = integer(row[23])       # Three-institution total
                 if None in (foreign, trust, dealer_self, dealer_hedge, dealer, total):
                     continue
                 if dealer_self + dealer_hedge != dealer:
@@ -273,7 +273,7 @@ def institutional():
                     raise ValueError("櫃買法人欄位驗證失敗：三大法人合計不符")
                 parsed.append({
                     "code": code,
-                    "name": str(row[2]).strip(),
+                    "name": str(row[1]).strip(),
                     "market": "上櫃",
                     "trade_date": twse_day,
                     "foreign_net_shares": foreign,
