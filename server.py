@@ -219,55 +219,80 @@ def institutional():
     if not listed_items:
         raise ValueError("證交所 T86 未取得可與上市行情清單對應的普通股法人資料")
 
-    # TPEx publishes the current daily file independently. Keep its own
-    # date and require exact date alignment before producing a combined rank.
-    tpex_url = "https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading"
-    tpex_response = S.get(tpex_url, timeout=30)
-    tpex_response.raise_for_status()
-    tpex_rows = tpex_response.json()
-    if not isinstance(tpex_rows, list) or not tpex_rows:
-        raise ValueError("櫃買中心上櫃法人資料目前沒有有效資料")
-
+    # TPEx OpenAPI only provides its latest snapshot. If it has not
+    # published today while TWSE has, query the official date-specific
+    # historical report so both markets can use the same latest trading day.
+    # TPEx historical daily institutional report:
+    # /www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=ROC/YYYY/MM/DD
     tpex_items = []
-    for raw in tpex_rows:
-        if not isinstance(raw, dict):
-            continue
-        code = str(raw.get("SecuritiesCompanyCode") or "").strip()
-        day = roc_date(raw.get("Date"))
-        if code not in otc_codes or not day:
-            continue
-        foreign_raw = raw.get("Foreign Investors include Mainland Area Investors (Foreign Dealers excluded)-Difference")
-        if foreign_raw is None:
-            foreign_raw = raw.get("Foreign Investors include Mainland Area Investors (Foreign Dealers excluded)-Difference ")
-        foreign = integer(foreign_raw)
-        trust = integer(raw.get("SecuritiesInvestmentTrustCompanies-Difference"))
-        dealer = integer(raw.get("Dealers-Difference"))
-        if foreign is None or trust is None or dealer is None:
-            continue
-        total = integer(raw.get("TotalDifference"))
-        tpex_items.append({
-            "code": code,
-            "name": str(raw.get("CompanyName") or "").strip(),
-            "market": "上櫃",
-            "trade_date": day,
-            "foreign_net_shares": foreign,
-            "trust_net_shares": trust,
-            "dealer_net_shares": dealer,
-            "total_net_shares": total if total is not None else foreign + trust + dealer,
-            "unit": "股",
-            "source": "TPEx 官方 OpenAPI／政府資料開放平臺資料集 11856"
-        })
+    tpex_day = ""
+    target_date = dt.date.fromisoformat(twse_day)
+    roc_date_arg = f"{target_date.year - 1911}/{target_date.month:02d}/{target_date.day:02d}"
+    tpex_url = "https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade"
+    last_tpex_error = None
+    for attempt in range(5):
+        try:
+            tpex_response = S.get(tpex_url, params={
+                "type": "Daily", "sect": "EW", "date": roc_date_arg,
+                "id": "", "response": "json"
+            }, timeout=30, allow_redirects=False)
+            if tpex_response.status_code in (301, 302, 303, 307, 308):
+                raise ValueError("櫃買中心歷史法人報表端點重新導向，未取得資料")
+            tpex_response.raise_for_status()
+            payload = tpex_response.json()
+            tables = payload.get("tables", []) if isinstance(payload, dict) else []
+            raw_rows = []
+            for table in tables:
+                if isinstance(table, dict) and isinstance(table.get("data"), list):
+                    raw_rows.extend(table["data"])
+            if not raw_rows and isinstance(payload, dict):
+                raw_rows = payload.get("data", []) if isinstance(payload.get("data"), list) else []
+            parsed = []
+            for row in raw_rows:
+                if not isinstance(row, list) or len(row) < 24:
+                    continue
+                code = str(row[0]).strip()
+                if code not in otc_codes:
+                    continue
+                # TPEx historical table has repeated buy/sell/net labels.
+                # These documented positions are checked with accounting identities.
+                foreign = integer(row[4])       # Foreign, excluding foreign dealers
+                trust = integer(row[13])        # Securities investment trust
+                dealer_self = integer(row[16]) # Dealer proprietary
+                dealer_hedge = integer(row[19]) # Dealer hedging
+                dealer = integer(row[22])      # Dealer total
+                total = integer(row[23])       # Three-institution total
+                if None in (foreign, trust, dealer_self, dealer_hedge, dealer, total):
+                    continue
+                if dealer_self + dealer_hedge != dealer:
+                    raise ValueError("櫃買法人欄位驗證失敗：自營商自行買賣＋避險不等於自營商合計")
+                if foreign + trust + dealer != total:
+                    raise ValueError("櫃買法人欄位驗證失敗：三大法人合計不符")
+                parsed.append({
+                    "code": code,
+                    "name": str(row[1]).strip(),
+                    "market": "上櫃",
+                    "trade_date": twse_day,
+                    "foreign_net_shares": foreign,
+                    "trust_net_shares": trust,
+                    "dealer_net_shares": dealer,
+                    "total_net_shares": total,
+                    "unit": "股",
+                    "source": "TPEx 官方指定日期三大法人買賣明細（日報）"
+                })
+            if parsed:
+                tpex_items = parsed
+                tpex_day = twse_day
+                break
+            last_tpex_error = ValueError(f"櫃買中心 {roc_date_arg} 沒有可對應上櫃行情清單的法人資料")
+            break
+        except Exception as exc:
+            last_tpex_error = exc
+            if attempt < 4:
+                time.sleep(2 ** attempt)
     if not tpex_items:
-        raise ValueError("櫃買中心未取得可與上櫃行情清單對應的普通股法人資料")
-    tpex_dates = sorted({x["trade_date"] for x in tpex_items})
-    if len(tpex_dates) != 1:
-        raise ValueError("櫃買中心法人資料包含多個交易日期，已停止合併排行")
-    tpex_day = tpex_dates[0]
-
-    if twse_day != tpex_day:
         raise ValueError(
-            f"上市法人資料日期為 {twse_day}，上櫃法人資料日期為 {tpex_day}；"
-            "為避免混合不同交易日造成錯誤排行，暫不產生全市場前10名。"
+            f"櫃買中心未取得 {twse_day} 同日法人資料：{last_tpex_error or '未知錯誤'}"
         )
 
     items = listed_items + tpex_items
