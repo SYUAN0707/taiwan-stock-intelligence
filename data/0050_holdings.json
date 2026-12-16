@@ -136,22 +136,22 @@
       "name_en": "Asia Vital Components Co., Ltd."
     },
     {
-      "code": "2382",
-      "name": "廣達",
-      "shares": 73906158,
-      "weight": 0.84,
-      "trade_date": "2026-12-15",
-      "rank": 15,
-      "name_en": "Quanta Computer Inc."
-    },
-    {
       "code": "2887",
       "name": "台新新光金",
       "shares": 654719498,
       "weight": 0.84,
       "trade_date": "2026-12-15",
-      "rank": 16,
+      "rank": 15,
       "name_en": "TS Financial Holding Co., Ltd."
+    },
+    {
+      "code": "2382",
+      "name": "廣達",
+      "shares": 73906158,
+      "weight": 0.84,
+      "trade_date": "2026-12-15",
+      "rank": 16,
+      "name_en": "Quanta Computer Inc."
     },
     {
       "code": "2412",
