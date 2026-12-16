@@ -55,12 +55,24 @@ def main():
         page = browser.new_page(locale="zh-TW")
         page.goto(YUANTA_PAGE, wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(2500)
-        # Yuanta initially renders only five stock rows. Expand the official list.
+        # Yuanta's page initially shows a short preview. Try its localized
+        # expand controls and require a complete ~50-stock list below.
+        for label in ["顯示更多", "查看更多", "更多", "Show more", "More", "展開"]:
+            try:
+                control = page.get_by_text(label, exact=True).first
+                if control.is_visible(timeout=1200):
+                    control.click(timeout=5000)
+                    page.wait_for_timeout(1200)
+            except Exception:
+                continue
+        # Some page builds use a button/anchor whose accessible name contains
+        # "more" rather than exact text.
         try:
-            more = page.get_by_text("More", exact=True).first
-            if more.is_visible():
-                more.click(timeout=8000)
-                page.wait_for_timeout(1800)
+            for control in page.get_by_role("button").all():
+                label = (control.inner_text() or "").strip()
+                if re.search(r"更多|展開|more", label, re.I):
+                    control.click(timeout=3000)
+                    page.wait_for_timeout(1000)
         except Exception:
             pass
         text = page.locator("body").inner_text()
