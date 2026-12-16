@@ -1,245 +1,160 @@
 #!/usr/bin/env python3
-"""Refresh 0050 top-20 equity holdings, preferring Yuanta official disclosures."""
+"""Fetch the complete 0050 stock holdings from Yuanta's official page.
+
+The script expands the official holdings list, validates the full stock list,
+keeps a full-universe snapshot, derives the top 20, and records constituent
+entries/exits. It never substitutes third-party estimates for official data.
+"""
 import datetime as dt
 import json
 import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
-
-import requests
-from bs4 import BeautifulSoup
+from playwright.sync_api import sync_playwright
 
 OUT = Path("data/0050_holdings.json")
-YUANTA_API = "https://www.yuantaetfs.com/api/StkWeights?date=&fundid=1066"
+HISTORY = Path("data/0050_constituent_history.json")
 YUANTA_PAGE = "https://www.yuantaetfs.com/product/detail/0050/ratio"
-STOCKANALYSIS_PAGE = "https://stockanalysis.com/quote/tpe/0050/holdings/"
-MONEYDJ_PAGE = "https://www.moneydj.com/etf/x/basic/basic0007b.xdjhtm?etfid=0050.tw"
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/125 Safari/537.36",
-    "Accept": "application/json,text/html,application/xhtml+xml,*/*",
-    "Referer": "https://www.yuantaetfs.com/",
-}
+TZ = ZoneInfo("Asia/Taipei")
 
-def parse_date(value):
-    if not value:
-        return ""
-    s = str(value).strip()
-    m = re.search(r"(20\d{2})[/-]?(\d{1,2})[/-]?(\d{1,2})", s)
-    if m:
-        try:
-            return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
-        except ValueError:
-            return ""
-    for fmt in ("%b %d, %Y", "%B %d, %Y", "%d %b %Y"):
-        try:
-            return dt.datetime.strptime(s, fmt).date().isoformat()
-        except ValueError:
-            pass
-    return ""
-
-def normalize_code(value):
-    s = str(value or "").strip()
-    m = re.search(r"(?<!\d)(\d{4,6})(?!\d)", s)
-    return m.group(1) if m else ""
-
-def normalize_weight(value):
-    try:
-        return float(str(value).replace(",", "").replace("%", "").strip())
-    except (TypeError, ValueError):
-        return None
-
-def json_rows(payload):
-    aliases = {
-        "code": {"商品代碼", "證券代號", "股票代號", "code", "stockcode", "stkcode", "symbol"},
-        "name": {"商品名稱", "證券名稱", "股票名稱", "name", "stockname", "stkname"},
-        "shares": {"商品數量", "持有股數", "股數", "shares", "quantity", "qty"},
-        "weight": {"商品權重", "權重", "持股權重", "weight", "holdingweight", "ratio"},
-        "date": {"交易日期", "資料日期", "日期", "tradedate", "date", "asofdate"},
-    }
-    def keynorm(v):
-        return re.sub(r"[\s_\-()（）％%]", "", str(v)).lower()
-    aliases = {k: {keynorm(x) for x in v} for k, v in aliases.items()}
-    def pick(row, kind):
-        return next((v for k, v in row.items() if keynorm(k) in aliases[kind]), None)
-    found = []
-    dates = []
-    def walk(obj):
-        if isinstance(obj, list):
-            for x in obj:
-                walk(x)
-        elif isinstance(obj, dict):
-            code, weight = pick(obj, "code"), pick(obj, "weight")
-            if code is not None and weight is not None:
-                c = normalize_code(code)
-                w = normalize_weight(weight)
-                name = str(pick(obj, "name") or "").strip()
-                if c and name and w is not None and 0 < w < 100:
-                    shares = pick(obj, "shares")
-                    try:
-                        shares = int(float(str(shares).replace(",", ""))) if shares else None
-                    except (TypeError, ValueError):
-                        shares = None
-                    day = parse_date(pick(obj, "date"))
-                    if day:
-                        dates.append(day)
-                    found.append({"code":c,"name":name,"shares":shares,"weight":w,"trade_date":day})
-            else:
-                for v in obj.values():
-                    if isinstance(v, (dict, list)):
-                        walk(v)
-    walk(payload)
-    return found, max(dates) if dates else ""
-
-def parse_html_holdings(html):
-    soup = BeautifulSoup(html, "html.parser")
-    text = soup.get_text(" ", strip=True)
-    date_match = re.search(
-        r"(?:資料日期|資料時間|Trade Date|Last updated|Last checked|As of)\s*[:：]?\s*"
-        r"((?:20\d{2}[/-]\d{1,2}[/-]\d{1,2})|(?:[A-Z][a-z]{2,8}\s+\d{1,2},\s+20\d{2}))",
-        text, re.I
+def extract_holdings(text):
+    marker = text.find("基金權重-股票")
+    if marker < 0:
+        raise RuntimeError("元大官方頁面找不到「基金權重-股票」區塊")
+    block = text[marker:]
+    date_match = re.search(r"Trade Date\s*:\s*(20\d{2}/\d{2}/\d{2})", block)
+    if not date_match:
+        raise RuntimeError("元大官方持股區塊沒有可辨識的交易日期")
+    source_date = dt.datetime.strptime(date_match.group(1), "%Y/%m/%d").date().isoformat()
+    pattern = re.compile(
+        r"商品代碼\s*(\d{4,6})\s*商品名稱\s*(.*?)\s*商品數量\s*([\d,]+)\s*商品權重\s*([\d.]+)",
+        re.S
     )
-    day = parse_date(date_match.group(1)) if date_match else ""
     rows = []
-    for tr in soup.find_all("tr"):
-        cells = [x.get_text(" ", strip=True) for x in tr.find_all(["td", "th"])]
-        joined = " ".join(cells)
-        cm = re.search(r"(?:TPE:|TWSE:)?(\d{4,6})(?!\d)", joined)
-        wm = re.search(r"(?<![\d.])(\d{1,2}(?:\.\d+)?)\s*%", joined)
-        if not cm or not wm:
-            continue
-        code = cm.group(1)
-        ci = next((i for i, x in enumerate(cells) if re.search(r"(?:TPE:|TWSE:)?"+code+r"(?!\d)", x)), 0)
-        name = ""
-        for cell in cells[ci+1:]:
-            candidate = re.sub(r"^(?:TPE:|TWSE:)?\d{4,6}\s*", "", cell).strip()
-            if candidate and "%" not in candidate and not re.fullmatch(r"[\d,.$BMK+-]+", candidate):
-                name = candidate
-                break
-        if not name:
-            name = re.sub(r"^(?:TPE:|TWSE:)?"+code+r"\s*", "", cells[ci]).strip()
-        if not name:
-            continue
-        shares = None
-        for cell in cells:
-            candidate = cell.replace(",", "").strip()
-            if re.fullmatch(r"\d{5,}", candidate):
-                shares = int(candidate)
-                break
-        weight = float(wm.group(1))
-        if 0 < weight < 100:
-            rows.append({"code":code,"name":name,"shares":shares,"weight":weight,"trade_date":day})
-
-    # Yuanta holdings may be rendered as div text rather than HTML table rows.
-    if len(rows) < 20:
-        lines = [re.sub(r"\s+", " ", x).strip() for x in soup.get_text("\n", strip=True).splitlines() if x.strip()]
-        for i, line in enumerate(lines):
-            if not re.fullmatch(r"\d{4,6}", line) or i + 3 >= len(lines):
-                continue
-            code, name = line, lines[i+1]
-            try:
-                shares = int(lines[i+2].replace(",", ""))
-                weight = float(lines[i+3].replace("%", "").strip())
-            except ValueError:
-                continue
-            if name and 0 < weight < 100:
-                rows.append({"code":code,"name":name,"shares":shares,"weight":weight,"trade_date":day})
-    return rows, day
-
-def dedupe_sort(rows):
+    for match in pattern.finditer(block):
+        code, name, shares, weight = match.groups()
+        name = re.sub(r"\s+", " ", name).strip()
+        weight = float(weight)
+        if name and 0 < weight < 100:
+            rows.append({
+                "code": code,
+                "name": name,
+                "shares": int(shares.replace(",", "")),
+                "weight": weight,
+                "trade_date": source_date
+            })
     unique = {}
     for row in rows:
-        code = row["code"]
-        if code not in unique or row["weight"] > unique[code]["weight"]:
-            unique[code] = row
-    return sorted(unique.values(), key=lambda x: x["weight"], reverse=True)
-
-def validate(rows, source_date, source_name):
-    rows = dedupe_sort(rows)
-    if len(rows) < 20:
-        raise RuntimeError(f"{source_name} 僅解析到 {len(rows)} 檔股票，至少需要20檔。")
-    if not source_date:
-        raise RuntimeError(f"{source_name} 沒有可辨識的資料日期。")
-    day = dt.date.fromisoformat(source_date)
-    today = dt.datetime.now(ZoneInfo("Asia/Taipei")).date()
-    if day > today:
-        raise RuntimeError(f"{source_name} 資料日期 {source_date} 晚於今天，拒絕更新。")
-    if (today - day).days > 7:
-        raise RuntimeError(f"{source_name} 資料日期 {source_date} 已超過7天，拒絕覆寫舊資料。")
-    return rows[:20]
-
-def fetch_json_source(session):
-    r = session.get(YUANTA_API, timeout=30, allow_redirects=True)
-    r.raise_for_status()
-    if "json" not in r.headers.get("Content-Type", "").lower() and not r.text.lstrip().startswith(("{", "[")):
-        raise RuntimeError(f"元大舊 API 未回傳 JSON（HTTP {r.status_code}，Content-Type={r.headers.get('Content-Type')}，最終網址={r.url}）。")
-    payload = r.json()
-    rows, day = json_rows(payload)
-    rows = validate(rows, day, "元大官方 API")
-    return rows, day, YUANTA_API, "元大投信官方 API"
-
-def fetch_html_source(session, url, name):
-    r = session.get(url, timeout=30)
-    r.raise_for_status()
-    rows, day = parse_html_holdings(r.text)
-    rows = validate(rows, day, name)
-    return rows, day, url, name
+        unique[row["code"]] = row
+    rows = sorted(unique.values(), key=lambda x: x["weight"], reverse=True)
+    return rows, source_date
 
 def main():
-    session = requests.Session()
-    session.headers.update(HEADERS)
-    errors = []
-    sources = [
-        lambda: fetch_json_source(session),
-        lambda: fetch_html_source(session, YUANTA_PAGE, "元大投信官方持股頁"),
-        lambda: fetch_html_source(session, STOCKANALYSIS_PAGE, "StockAnalysis 0050 全部持股（次級備援來源）"),
-        lambda: fetch_html_source(session, MONEYDJ_PAGE, "MoneyDJ 0050 全部持股（次級備援來源）"),
-    ]
-    result = None
-    for get_source in sources:
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(locale="zh-TW")
+        page.goto(YUANTA_PAGE, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(2500)
+        # Yuanta initially renders only five stock rows. Expand the official list.
         try:
-            result = get_source()
-            break
-        except Exception as exc:
-            errors.append(str(exc))
-            print("Source unavailable:", str(exc))
-    if result is None:
-        raise RuntimeError("所有持股來源均未通過資料驗證；保留上一版，不覆寫檔案。\n" + "\n".join(errors))
+            more = page.get_by_text("More", exact=True).first
+            if more.is_visible():
+                more.click(timeout=8000)
+                page.wait_for_timeout(1800)
+        except Exception:
+            pass
+        text = page.locator("body").inner_text()
+        browser.close()
 
-    rows, source_date, source_url, source_name = result
-    chinese_names = {
-        "2330":"台積電","2454":"聯發科","2317":"鴻海","2308":"台達電","3711":"日月光投控",
-        "2891":"中信金","2881":"富邦金","1303":"南亞","2303":"聯電","2882":"國泰金",
-        "2383":"台光電","2887":"台新新光金","3037":"欣興","3017":"奇鋐","2885":"元大金",
-        "2382":"廣達","2345":"智邦","2884":"玉山金","2412":"中華電","2886":"兆豐金"
-    }
-    top = []
-    for rank, row in enumerate(rows[:20], 1):
-        row = dict(row)
-        row["rank"] = rank
-        row["name_en"] = row["name"]
-        row["name"] = chinese_names.get(row["code"], row["name"])
-        row["trade_date"] = row.get("trade_date") or source_date
-        top.append(row)
+    all_rows, source_date = extract_holdings(text)
+    if not 45 <= len(all_rows) <= 55:
+        raise RuntimeError(
+            f"元大官方完整股票清單解析到 {len(all_rows)} 檔；預期約50檔。"
+            "為避免把僅展開前五檔或錯誤頁面當成換股資料，本次停止寫入。"
+        )
+    trade_day = dt.date.fromisoformat(source_date)
+    today = dt.datetime.now(TZ).date()
+    if trade_day > today or (today - trade_day).days > 7:
+        raise RuntimeError(f"官方持股日期 {source_date} 不合理或已超過7天，停止覆寫。")
 
-    now = dt.datetime.now(ZoneInfo("Asia/Taipei")).isoformat(timespec="seconds")
-    official = source_name.startswith("元大投信官方")
+    old = {}
+    if OUT.exists():
+        try:
+            old = json.loads(OUT.read_text(encoding="utf-8"))
+        except Exception:
+            old = {}
+    previous_all = old.get("all_items") or []
+    previous_date = old.get("source_date")
+    previous_codes = {str(x.get("code")) for x in previous_all}
+    current_codes = {str(x.get("code")) for x in all_rows}
+    has_baseline = len(previous_all) >= 45 and previous_date and previous_date != source_date
+
+    changes = {"added": [], "removed": [], "rank_changes": []}
+    if has_baseline:
+        changes["added"] = [x for x in all_rows if x["code"] not in previous_codes]
+        changes["removed"] = [x for x in previous_all if str(x.get("code")) not in current_codes]
+        old_rank = {str(x["code"]): int(x.get("rank", i + 1)) for i, x in enumerate(previous_all)}
+        for rank, row in enumerate(all_rows, 1):
+            if row["code"] in old_rank and old_rank[row["code"]] != rank:
+                changes["rank_changes"].append({
+                    "code": row["code"], "name": row["name"],
+                    "from_rank": old_rank[row["code"]], "to_rank": rank,
+                    "weight": row["weight"]
+                })
+
+    names = {}
+    ranked_all = []
+    for rank, row in enumerate(all_rows, 1):
+        item = dict(row)
+        item["rank"] = rank
+        item["name_en"] = item["name"]
+        ranked_all.append(item)
+    top20 = ranked_all[:20]
+    now = dt.datetime.now(TZ).isoformat(timespec="seconds")
     output = {
         "fund_code": "0050",
         "fund_name": "元大台灣50",
-        "ranking_basis": "依0050股票部位持股權重排序；不含期貨、現金及其他非股票資產",
-        "source_name": source_name,
-        "source_type": "official" if official else "secondary_fallback",
-        "source_url": source_url,
+        "ranking_basis": "依元大投信官方基金股票部位持股權重排序；items為前20大，all_items為完整股票持倉名單；不含期貨、現金及其他非股票資產。",
+        "source_name": "元大投信官方持股比重頁面（完整清單展開）",
+        "source_type": "official",
+        "source_url": YUANTA_PAGE,
         "source_date": source_date,
         "checked_at": now,
-        "count": len(top),
-        "items": top,
-        "source_warnings": errors,
-        "disclaimer": "本清單為0050基金實際股票持倉權重前20名，不等同臺灣50指數成分股排名。優先使用元大投信官方來源；官方來源無法讀取時才使用備援來源，頁面會標示來源。若來源日期超過7天、股票不足20檔或日期異常，將保留上一版，不以推測值替代。"
+        "count": len(top20),
+        "universe_count": len(ranked_all),
+        "items": top20,
+        "all_items": ranked_all,
+        "membership_baseline_ready": has_baseline or (len(previous_all) >= 45 and previous_date == source_date),
+        "membership_changes": changes if has_baseline else {
+            "added": [], "removed": [], "rank_changes": [],
+            "note": "完整50檔官方名單已建立；下一個不同交易日成功更新後開始比對換股。"
+        },
+        "source_warnings": [],
+        "disclaimer": "官方元大投信資料。完整股票持倉用於監控0050成分股變動，前20大僅為網站主要展示清單。若官方頁面無法展開完整名單、資料日期異常或檔數不合理，保留上一版，不使用第三方推測資料替代。"
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"Updated {OUT}: {len(top)} stocks, source={source_name}, date={source_date}, checked={now}")
+
+    history = {"fund_code": "0050", "records": []}
+    if HISTORY.exists():
+        try:
+            history = json.loads(HISTORY.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    records = history.get("records", [])
+    if not any(x.get("source_date") == source_date for x in records):
+        records.append({
+            "source_date": source_date, "checked_at": now,
+            "universe_count": len(ranked_all),
+            "added": changes["added"], "removed": changes["removed"],
+            "rank_changes": changes["rank_changes"]
+        })
+    history = {"fund_code": "0050", "updated_at": now, "records": records[-500:]}
+    HISTORY.write_text(json.dumps(history, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"Official 0050 updated: date={source_date}, full_stocks={len(ranked_all)}, "
+        f"top20={len(top20)}, added={len(changes['added'])}, removed={len(changes['removed'])}"
+    )
 
 if __name__ == "__main__":
     main()
