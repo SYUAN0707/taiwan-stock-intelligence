@@ -1750,6 +1750,58 @@
       "source_date": "2026",
       "source_url": "https://www.avc.co/zh-tw/About-AVC/CompanyProfile",
       "evidence_note": "官方公司介紹揭露散熱解決方案產品定位，未揭露具名直接客戶。"
+    },
+    {
+      "stock_code": "2330",
+      "stock_name": "台積電",
+      "direction": "下游客戶",
+      "counterparty": "NVIDIA",
+      "counterparty_code": "NVDA",
+      "product_or_service": "Vera Rubin NVL72與Vera CPU；採用台積電5奈米、3奈米及CoWoS先進封裝，NVIDIA公告已於2026年第三季開始量產出貨。",
+      "status": "已證實",
+      "source_title": "NVIDIA Expands Commitments With Supply Chain Partners to Support AI Infrastructure Buildout",
+      "source_date": "2026-11-17",
+      "source_url": "https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Expands-Commitments-With-Supply-Chain-Partners-to-Support-AI-Infrastructure-Buildout/default.aspx",
+      "evidence_note": "NVIDIA官方新聞稿具名揭露台積電及產品/製程。這是對既有晶圓代工關係的產品與量產證據補強。"
+    },
+    {
+      "stock_code": "3711",
+      "stock_name": "日月光投控",
+      "direction": "下游客戶",
+      "counterparty": "NVIDIA（透過旗下矽品SPIL）",
+      "counterparty_code": "NVDA",
+      "product_or_service": "矽品提供Bumping、Interposer wafer fabrication、Assembly及Testing先進封裝服務；雙方公布多年期合作及專用產能擴張計畫，目標於2029年年中增加產能。",
+      "status": "已證實",
+      "source_title": "NVIDIA Expands Commitments With Supply Chain Partners to Support AI Infrastructure Buildout",
+      "source_date": "2026-11-17",
+      "source_url": "https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Expands-Commitments-With-Supply-Chain-Partners-to-Support-AI-Infrastructure-Buildout/default.aspx",
+      "evidence_note": "NVIDIA公告直接具名SPIL；SPIL為日月光投控集團旗下公司。產能目標屬未來規劃，不代表已完成。"
+    },
+    {
+      "stock_code": "2317",
+      "stock_name": "鴻海",
+      "direction": "中游合作廠商",
+      "counterparty": "NVIDIA",
+      "counterparty_code": "NVDA",
+      "product_or_service": "下一世代GPU平台與網路平台系統製造及供應鏈合作；個別採購數量與各地區供貨金額未揭露。",
+      "status": "已證實",
+      "source_title": "NVIDIA Expands Commitments With Supply Chain Partners to Support AI Infrastructure Buildout",
+      "source_date": "2026-11-17",
+      "source_url": "https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Expands-Commitments-With-Supply-Chain-Partners-to-Support-AI-Infrastructure-Buildout/default.aspx",
+      "evidence_note": "NVIDIA官方新聞稿具名鴻海並說明GPU與網路平台合作；不推定未揭露的訂單金額。"
+    },
+    {
+      "stock_code": "3037",
+      "stock_name": "欣興",
+      "direction": "下游客戶",
+      "counterparty": "NVIDIA",
+      "counterparty_code": "NVDA",
+      "product_or_service": "KF載板產能預留協議，支援AI基礎設施擴產；新增產能規劃自2027年第二季開始，目標於2028年年中達滿產能。",
+      "status": "已證實",
+      "source_title": "NVIDIA supply-chain capacity reservation and expansion announcement",
+      "source_date": "2026-10-21",
+      "source_url": "https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Expands-Commitments-With-Supply-Chain-Partners-to-Support-AI-Infrastructure-Buildout/default.aspx",
+      "evidence_note": "依NVIDIA官方供應鏈擴產公告記錄；未來產能時程為規劃，不代表已完成量產。"
     }
   ]
 }
