@@ -24,7 +24,7 @@ def extract_holdings(text):
     if marker < 0:
         raise RuntimeError("元大官方頁面找不到「基金權重-股票」區塊")
     block = text[marker:]
-    date_match = re.search(r"Trade Date\s*:\s*(20\d{2}/\d{2}/\d{2})", block)
+    date_match = re.search(r"(?:Trade Date|交易日期)\s*[:：]?\s*(20\d{2}/\d{1,2}/\d{1,2})", block)
     if not date_match:
         raise RuntimeError("元大官方持股區塊沒有可辨識的交易日期")
     source_date = dt.datetime.strptime(date_match.group(1), "%Y/%m/%d").date().isoformat()
